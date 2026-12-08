@@ -4,10 +4,15 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
-import 'models.dart';
+import '../core/format.dart';
+import '../models/invoice.dart';
 
 const _accent = PdfColor.fromInt(0xFF0B6E6E);
 const _muted = PdfColor.fromInt(0xFF6B7785);
+
+/// Opens the print / save-as-PDF dialog for [inv].
+Future<void> printInvoicePdf(Invoice inv) =>
+    Printing.layoutPdf(name: inv.number, onLayout: (_) => buildInvoicePdf(inv));
 
 /// Builds the A4 invoice PDF.
 ///
@@ -65,7 +70,7 @@ Future<Uint8List> buildInvoicePdf(Invoice inv) async {
         ]),
       );
 
-  final rows = inv.items.where((i) => i.desc.isNotEmpty || i.rate != 0).toList();
+  final rows = inv.filledItems;
 
   final doc = pw.Document(
     title: inv.number,
@@ -79,16 +84,16 @@ Future<Uint8List> buildInvoicePdf(Invoice inv) async {
       margin: const pw.EdgeInsets.all(36),
       build: (ctx) => [
         pw.Container(
-          padding: const pw.EdgeInsets.only(bottom: 14),
+          padding: const pw.EdgeInsets.only(bottom: 18),
           decoration: const pw.BoxDecoration(
-            border: pw.Border(bottom: pw.BorderSide(color: _accent, width: 2.5)),
+            border: pw.Border(bottom: pw.BorderSide(color: _accent, width: 3)),
           ),
           child: pw.Row(
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
               pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-                pw.Text('INVOICE', style: t(26, b: true, c: _accent)),
+                pw.Text('INVOICE', style: t(30, b: true, c: _accent)),
                 pw.SizedBox(height: 4),
                 pw.Text(inv.number, style: t(11, b: true)),
               ]),
@@ -178,7 +183,7 @@ Future<Uint8List> buildInvoicePdf(Invoice inv) async {
           pw.Expanded(
             child: pw.Container(
               padding: const pw.EdgeInsets.all(10),
-              decoration: const pw.BoxDecoration(color: PdfColors.grey100),
+              decoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFFF3F6F8)),
               child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
                 label('Pay by bank transfer'),
                 bankRow('Account name', inv.bank.holder),
