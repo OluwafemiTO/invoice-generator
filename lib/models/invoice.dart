@@ -5,10 +5,13 @@ import '../core/format.dart';
 import 'bank.dart';
 import 'client.dart';
 import 'line_item.dart';
+import 'profile.dart';
 import 'sender.dart';
 
 class Invoice {
   Invoice({
+    this.id,
+    this.status = 'DRAFT',
     required this.number,
     required this.issue,
     required this.due,
@@ -22,6 +25,9 @@ class Invoice {
     required this.notes,
   });
 
+  /// Set by the server once the invoice has been saved; null for a brand new one.
+  String? id;
+  String status; // DRAFT, SENT, PAID or VOID
   String number;
   DateTime issue;
   DateTime due;
@@ -42,14 +48,33 @@ class Invoice {
   List<LineItem> get filledItems =>
       items.where((i) => i.desc.isNotEmpty || i.rate != 0).toList();
 
-  /// A fresh invoice that keeps your details, bank account and currency.
-  factory Invoice.blankFrom(Invoice prev, String number) {
+  /// A first invoice, filled in from your saved profile.
+  factory Invoice.fromProfile(Profile p, String number) {
     final now = DateTime.now();
     final day = DateTime(now.year, now.month, now.day);
     return Invoice(
       number: number,
       issue: day,
-      due: day.add(const Duration(days: 7)),
+      due: day.add(Duration(days: p.dueDays)),
+      currency: p.currency,
+      project: '',
+      client: Client(),
+      items: [LineItem()],
+      deposit: 0,
+      bank: p.bank.copy(),
+      from: p.from.copy(),
+      notes: p.notes,
+    );
+  }
+
+  /// A fresh invoice that keeps your details, bank account and currency.
+  factory Invoice.blankFrom(Invoice prev, String number, {int dueDays = 7}) {
+    final now = DateTime.now();
+    final day = DateTime(now.year, now.month, now.day);
+    return Invoice(
+      number: number,
+      issue: day,
+      due: day.add(Duration(days: dueDays)),
       currency: prev.currency,
       project: '',
       client: Client(),
@@ -64,12 +89,17 @@ class Invoice {
   Invoice clone() =>
       Invoice.fromJson(jsonDecode(jsonEncode(toJson())) as Map<String, dynamic>);
 
+  /// Used for the local draft and as the body of POST /invoices and PUT /invoices/:id.
+  /// The server ignores `id` and `status` there.
   Map<String, dynamic> toJson() => {
+        'id': id,
+        'status': status,
         'number': number,
         'issue': isoDate(issue),
         'due': isoDate(due),
         'currency': currency,
         'project': project,
+        'clientId': client.id,
         'client': client.toJson(),
         'items': items.map((i) => i.toJson()).toList(),
         'deposit': deposit,
@@ -86,12 +116,14 @@ class Invoice {
         .toList();
     if (items.isEmpty) items.add(LineItem());
     return Invoice(
+      id: j['id'] as String?,
+      status: j['status'] as String? ?? 'DRAFT',
       number: j['number'] as String? ?? '',
       issue: DateTime.tryParse(j['issue'] as String? ?? '') ?? DateTime.now(),
       due: DateTime.tryParse(j['due'] as String? ?? '') ?? DateTime.now(),
       currency: j['currency'] as String? ?? 'NGN',
       project: j['project'] as String? ?? '',
-      client: Client.fromJson(obj('client')),
+      client: Client.fromJson(obj('client'))..id = j['clientId'] as String?,
       items: items,
       deposit: (j['deposit'] as num?)?.toDouble() ?? 0,
       bank: Bank.fromJson(obj('bank')),

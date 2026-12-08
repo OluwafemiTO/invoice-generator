@@ -37,7 +37,8 @@ class ClientSection extends StatelessWidget {
               runSpacing: 8,
               children: [
                 AppButton('Save client', onPressed: c.saveClient),
-                AppButton('Remove', style: AppButtonStyle.ghost, onPressed: c.removeClient),
+                AppButton('Remove',
+                    style: AppButtonStyle.ghost, onPressed: c.removeClient),
               ],
             ),
           ),
@@ -46,7 +47,11 @@ class ClientSection extends StatelessWidget {
           key: ValueKey('${c.rev}-c-name'),
           label: 'Client or company name',
           initial: c.inv.client.name,
-          onChanged: (v) => c.update(() => c.inv.client.name = v),
+          onChanged: (v) => c.update(() {
+            c.inv.client.name = v;
+            c.inv.client.id =
+                null; // no longer the saved client it was picked from
+          }),
         ),
         AppTextField(
           key: ValueKey('${c.rev}-c-email'),

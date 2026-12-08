@@ -2,32 +2,32 @@ import 'dart:convert';
 
 import '../models/client.dart';
 import '../models/invoice.dart';
+import '../models/invoice_summary.dart';
+import '../models/profile.dart';
+import '../services/invoice_api.dart';
 import '../services/storage_service.dart';
+import '../services/auth_service.dart';
 
-/// Drafts, saved clients, saved invoices and the invoice counter.
-/// Everything is kept on the device through [StorageService].
+/// The draft lives on this device; everything else (profile, clients, invoices and
+/// the invoice counter) lives on the server.
 class InvoiceRepository {
-  InvoiceRepository(this._s);
-  final StorageService _s;
+  InvoiceRepository(this._storage, this._api);
+
+  final StorageService _storage;
+  final InvoiceApi _api;
 
   /// Storage has to be opened before the app starts, so this is built in main()
-  /// and handed down, instead of being a global like `content` on the website.
+  /// and handed down, instead of being a global like `auth`.
   static Future<InvoiceRepository> open() async =>
-      InvoiceRepository(await StorageService.open());
+      InvoiceRepository(await StorageService.open(), invoiceApi);
 
-  static const _kSeq = 'inv.seq';
-  static const _kDraft = 'inv.draft';
-  static const _kClients = 'inv.clients';
-  static const _kHistory = 'inv.history';
+    /// One draft per account on this device.
+  String get _kDraft => 'inv.draft.${auth.user?.id ?? 'anon'}';
 
-  // Auto invoice numbers: INV-<year>-<sequence>, e.g. INV-2026-001.
-  int get seq => _s.getInt(_kSeq) ?? 1;
-  Future<void> bumpSeq() => _s.setInt(_kSeq, seq + 1);
-  String nextNumber() =>
-      'INV-${DateTime.now().year}-${seq.toString().padLeft(3, '0')}';
+  // ── Draft (this device only) ───────────────────────────────────────────────
 
   Invoice? loadDraft() {
-    final raw = _s.getString(_kDraft);
+    final raw = _storage.getString(_kDraft);
     if (raw == null) return null;
     try {
       return Invoice.fromJson(jsonDecode(raw) as Map<String, dynamic>);
@@ -36,27 +36,28 @@ class InvoiceRepository {
     }
   }
 
-  Future<void> saveDraft(Invoice i) => _s.setString(_kDraft, jsonEncode(i.toJson()));
+  Future<void> saveDraft(Invoice i) => _storage.setString(_kDraft, jsonEncode(i.toJson()));
 
-  List<Client> loadClients() => _list(_kClients).map(Client.fromJson).toList();
+  Future<void> clearDraft() => _storage.remove(_kDraft);
 
-  Future<void> saveClients(List<Client> l) =>
-      _s.setString(_kClients, jsonEncode(l.map((c) => c.toJson()).toList()));
+  // ── Server ─────────────────────────────────────────────────────────────────
 
-  List<Invoice> loadHistory() => _list(_kHistory).map(Invoice.fromJson).toList();
+  Future<Profile> profile() => _api.profile();
+  Future<Profile> saveProfile(Profile p) => _api.updateProfile(p);
 
-  Future<void> saveHistory(List<Invoice> l) =>
-      _s.setString(_kHistory, jsonEncode(l.map((i) => i.toJson()).toList()));
+  Future<List<Client>> clients() => _api.clients();
+  Future<Client> createClient(Client c) => _api.createClient(c);
+  Future<Client> updateClient(String id, Client c) => _api.updateClient(id, c);
+  Future<void> deleteClient(String id) => _api.deleteClient(id);
 
-  List<Map<String, dynamic>> _list(String key) {
-    final raw = _s.getString(key);
-    if (raw == null) return [];
-    try {
-      return (jsonDecode(raw) as List)
-          .map((e) => (e as Map).cast<String, dynamic>())
-          .toList();
-    } catch (_) {
-      return [];
-    }
-  }
+  Future<List<InvoiceSummary>> history() => _api.invoices();
+  Future<String> nextNumber() => _api.nextNumber();
+  Future<Invoice> invoice(String id) => _api.invoice(id);
+
+  /// Creates the invoice, or replaces it if it has been saved before.
+  Future<Invoice> saveInvoice(Invoice i) =>
+      i.id == null ? _api.createInvoice(i) : _api.updateInvoice(i.id!, i);
+
+  Future<Invoice> setStatus(String id, String status) => _api.setInvoiceStatus(id, status);
+  Future<void> deleteInvoice(String id) => _api.deleteInvoice(id);
 }

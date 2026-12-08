@@ -9,7 +9,8 @@ class LineItem {
   double qty;
   double rate;
 
-  double get amount => qty * rate;
+  /// qty x rate rounded to 2 places, the same way the server works it out.
+  double get amount => (qty * rate * 100).roundToDouble() / 100;
 
   Map<String, dynamic> toJson() => {'desc': desc, 'qty': qty, 'rate': rate};
 

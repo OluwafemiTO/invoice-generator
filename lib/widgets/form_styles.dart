@@ -6,7 +6,7 @@ import '../core/core.dart';
 const numberInput = TextInputType.numberWithOptions(decimal: true);
 
 /// Border, fill and padding shared by every text field.
-InputDecoration inputDecoration(BuildContext context, {String? hint}) {
+InputDecoration inputDecoration(BuildContext context, {String? hint, String? label}) {
   final p = context.pal;
   OutlineInputBorder border(Color c, double w) => OutlineInputBorder(
         borderRadius: BorderRadius.circular(6),
@@ -17,6 +17,7 @@ InputDecoration inputDecoration(BuildContext context, {String? hint}) {
     filled: true,
     fillColor: p.surface,
     hintText: hint,
+    labelText: label,
     hintStyle: sans(14, c: p.muted, height: 1.4),
     contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
     border: border(p.line, 1),

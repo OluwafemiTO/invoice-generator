@@ -6,24 +6,31 @@ import 'package:flutter/services.dart';
 import '../data/data.dart';
 import '../models/client.dart';
 import '../models/invoice.dart';
+import '../models/invoice_summary.dart';
 import '../models/line_item.dart';
+import '../models/profile.dart';
+import '../services/api_client.dart';
+import '../services/auth_service.dart';
 import '../services/invoice_text.dart';
 import '../services/pdf_service.dart';
 
 /// Holds the invoice being edited and every action on it. Widgets read from it
-/// and call it; they never touch storage or the PDF code directly.
+/// and call it; they never touch storage, the API or the PDF code directly.
 class InvoiceController extends ChangeNotifier {
-  InvoiceController(InvoiceRepository repo)
-      : _repo = repo,
-        inv = repo.loadDraft() ?? sampleInvoice(repo.nextNumber()),
-        clients = repo.loadClients(),
-        history = repo.loadHistory();
+  InvoiceController(this._repo);
 
   final InvoiceRepository _repo;
 
-  Invoice inv;
-  final List<Client> clients;
-  final List<Invoice> history;
+  late Invoice inv;
+  List<Client> clients = [];
+  List<InvoiceSummary> history = [];
+  Profile? _profile;
+
+  /// True until the first load finishes. [loadError] is set if it failed.
+  bool loading = true;
+  String? loadError;
+
+  bool saving = false;
 
   /// Index into [clients] of the client picked in the dropdown.
   int? savedSel;
@@ -58,6 +65,48 @@ class InvoiceController extends ChangeNotifier {
     super.dispose();
   }
 
+  // ---- loading ------------------------------------------------------------
+
+  /// Loads the profile, saved clients and invoice list, then picks the invoice to show:
+  /// the draft on this device, or a new one made from your profile.
+  Future<void> load() async {
+    loading = true;
+    loadError = null;
+    notifyListeners();
+    try {
+      final r = await Future.wait<Object>([
+        _repo.profile(),
+        _repo.clients(),
+        _repo.history(),
+      ]);
+      final profile = r[0] as Profile;
+      _profile = profile;
+      clients = r[1] as List<Client>;
+      history = r[2] as List<InvoiceSummary>;
+
+      inv = _repo.loadDraft() ?? Invoice.fromProfile(profile, await _repo.nextNumber());
+      savedSel = null;
+      focusItemId = null;
+      rev++;
+    } on ApiException catch (e) {
+      loadError = e.message;
+    } catch (_) {
+      loadError = 'Something went wrong. Please try again.';
+    }
+    loading = false;
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> _refreshHistory() async {
+    try {
+      history = await _repo.history();
+    } catch (_) {
+      // the old list stays on screen
+    }
+  }
+
+  // ---- plumbing -----------------------------------------------------------
+
   void _persist() => _repo.saveDraft(inv);
 
   void _toast(String msg) {
@@ -73,6 +122,9 @@ class InvoiceController extends ChangeNotifier {
     });
   }
 
+  String _msg(Object e) =>
+      e is ApiException ? e.fullMessage : 'Something went wrong. Please try again.';
+
   /// Every form edit goes through here: change the invoice, redraw, save the draft.
   void update(VoidCallback change) {
     change();
@@ -83,28 +135,52 @@ class InvoiceController extends ChangeNotifier {
   // ---- invoice ------------------------------------------------------------
 
   Future<void> saveInvoice() async {
-    final rec = inv.clone();
-    final i = history.indexWhere((x) => x.number == inv.number);
-    if (i >= 0) {
-      history[i] = rec;
-    } else {
-      history.insert(0, rec);
-    }
+    if (saving) return;
+    saving = true;
     notifyListeners();
-    await _repo.saveHistory(history);
-    // Using the suggested number moves the counter on, so the next one is +1.
-    if (inv.number == _repo.nextNumber()) await _repo.bumpSeq();
-    _toast('Saved ${inv.number}');
+    try {
+      final saved = await _repo.saveInvoice(inv);
+      inv.id = saved.id;
+      inv.status = saved.status;
+      _persist();
+      await _refreshHistory();
+      _toast('Saved ${inv.number}');
+      unawaited(_rememberDetails());
+    } catch (e) {
+      _toast(_msg(e));
+    }
+    saving = false;
+    if (!_disposed) notifyListeners();
   }
 
-  void newInvoice() {
-    inv = Invoice.blankFrom(inv, _repo.nextNumber());
-    savedSel = null;
-    focusItemId = null;
-    rev++;
-    notifyListeners();
-    _persist();
-    _toast('New invoice ${inv.number}');
+  /// Keeps your name, bank account, notes and currency for the next invoice.
+  Future<void> _rememberDetails() async {
+    try {
+      _profile = await _repo.saveProfile(Profile(
+        from: inv.from.copy(),
+        bank: inv.bank.copy(),
+        notes: inv.notes,
+        currency: inv.currency,
+        dueDays: _profile?.dueDays ?? 7,
+      ));
+    } catch (_) {
+      // best effort: the invoice itself is already saved
+    }
+  }
+
+  Future<void> newInvoice() async {
+    try {
+      final number = await _repo.nextNumber();
+      inv = Invoice.blankFrom(inv, number, dueDays: _profile?.dueDays ?? 7);
+      savedSel = null;
+      focusItemId = null;
+      rev++;
+      notifyListeners();
+      _persist();
+      _toast('New invoice ${inv.number}');
+    } catch (e) {
+      _toast(_msg(e));
+    }
   }
 
   Future<void> printInvoice() async {
@@ -147,31 +223,45 @@ class InvoiceController extends ChangeNotifier {
       _toast('Enter a client name first');
       return;
     }
-    final i = clients.indexWhere((c) => c.name.toLowerCase() == name.toLowerCase());
     final rec = Client(name: name, email: inv.client.email, address: inv.client.address);
-    if (i >= 0) {
-      clients[i] = rec;
-      savedSel = i;
-    } else {
-      clients.add(rec);
-      savedSel = clients.length - 1;
+    final i = clients.indexWhere((c) => c.name.toLowerCase() == name.toLowerCase());
+    try {
+      final Client saved;
+      if (i >= 0) {
+        saved = await _repo.updateClient(clients[i].id!, rec);
+        clients[i] = saved;
+      } else {
+        saved = await _repo.createClient(rec);
+        clients.add(saved);
+      }
+      clients.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      savedSel = clients.indexWhere((c) => c.id == saved.id);
+      inv.client.id = saved.id;
+      notifyListeners();
+      _persist();
+      _toast('Client saved');
+    } catch (e) {
+      _toast(_msg(e));
     }
-    notifyListeners();
-    await _repo.saveClients(clients);
-    _toast('Client saved');
   }
 
   Future<void> removeClient() async {
-    final i = savedSel;
-    if (i == null || i >= clients.length) {
+    final client = selectedClient;
+    if (client == null) {
       _toast('Choose a saved client to remove');
       return;
     }
-    clients.removeAt(i);
-    savedSel = null;
-    notifyListeners();
-    await _repo.saveClients(clients);
-    _toast('Client removed');
+    try {
+      await _repo.deleteClient(client.id!);
+      clients.removeWhere((c) => c.id == client.id);
+      savedSel = null;
+      if (inv.client.id == client.id) inv.client.id = null;
+      notifyListeners();
+      _persist();
+      _toast('Client removed');
+    } catch (e) {
+      _toast(_msg(e));
+    }
   }
 
   void pickClient(int i) {
@@ -185,18 +275,58 @@ class InvoiceController extends ChangeNotifier {
 
   // ---- saved invoices -----------------------------------------------------
 
-  void openInvoice(int i) {
-    inv = history[i].clone();
-    focusItemId = null;
-    rev++;
-    notifyListeners();
-    _persist();
-    _toast('Opened ${inv.number}');
+  Future<void> openInvoice(int i) async {
+    try {
+      inv = await _repo.invoice(history[i].id);
+      focusItemId = null;
+      rev++;
+      notifyListeners();
+      _persist();
+      _toast('Opened ${inv.number}');
+    } catch (e) {
+      _toast(_msg(e));
+    }
   }
 
   Future<void> deleteInvoice(int i) async {
-    history.removeAt(i);
-    notifyListeners();
-    await _repo.saveHistory(history);
+    final h = history[i];
+    try {
+      await _repo.deleteInvoice(h.id);
+      history.removeWhere((x) => x.id == h.id);
+      // If it is the one on screen, it becomes a new, unsaved invoice.
+      if (inv.id == h.id) {
+        inv.id = null;
+        inv.status = 'DRAFT';
+        _persist();
+      }
+      notifyListeners();
+    } catch (e) {
+      _toast(_msg(e));
+    }
+  }
+
+  Future<void> togglePaid(int i) async {
+    final h = history[i];
+    final next = h.isPaid ? 'DRAFT' : 'PAID';
+    try {
+      final updated = await _repo.setStatus(h.id, next);
+      if (inv.id == h.id) {
+        inv.status = updated.status;
+        _persist();
+      }
+      await _refreshHistory();
+      notifyListeners();
+      _toast(next == 'PAID' ? 'Marked ${h.number} as paid' : 'Marked ${h.number} as unpaid');
+    } catch (e) {
+      _toast(_msg(e));
+    }
+  }
+
+  // ---- account ------------------------------------------------------------
+
+  /// Clears the draft from this device, then signs out. The router moves to the login page.
+  Future<void> signOut() async {
+    await _repo.clearDraft();
+    await auth.logout();
   }
 }

@@ -12,9 +12,10 @@ import '../sections/items_section.dart';
 import '../sections/sender_section.dart';
 import '../widgets/invoice_paper.dart';
 import '../widgets/missing_banner.dart';
+import '../widgets/status_panels.dart';
 import '../widgets/toast.dart';
 
-/// The one screen: form on the left, invoice sheet on the right (stacked on narrow screens).
+/// The main screen: form on the left, invoice sheet on the right (stacked on narrow screens).
 class InvoicePage extends StatefulWidget {
   final InvoiceRepository repo;
   const InvoicePage({super.key, required this.repo});
@@ -25,6 +26,12 @@ class InvoicePage extends StatefulWidget {
 
 class _InvoicePageState extends State<InvoicePage> {
   late final InvoiceController _c = InvoiceController(widget.repo);
+
+  @override
+  void initState() {
+    super.initState();
+    _c.load();
+  }
 
   @override
   void dispose() {
@@ -60,51 +67,59 @@ class _InvoicePageState extends State<InvoicePage> {
         ],
       );
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _content(BuildContext context) {
     final wide = isWide(context);
-    return Scaffold(
-      backgroundColor: context.pal.page,
-      body: SafeArea(
-        child: ListenableBuilder(
-          listenable: _c,
-          builder: (context, _) => Stack(
-            children: [
-              SingleChildScrollView(
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1280 + 32),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 40),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Stack(
+      children: [
+        SingleChildScrollView(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1280 + 32),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 40),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    InvoiceHeader(c: _c),
+                    if (wide)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          InvoiceHeader(c: _c),
-                          if (wide)
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                SizedBox(width: 440, child: _controls()),
-                                const SizedBox(width: 20),
-                                Expanded(child: _stage()),
-                              ],
-                            )
-                          else ...[
-                            _controls(),
-                            const SizedBox(height: 20),
-                            _stage(),
-                          ],
+                          SizedBox(width: 440, child: _controls()),
+                          const SizedBox(width: 20),
+                          Expanded(child: _stage()),
                         ],
-                      ),
-                    ),
-                  ),
+                      )
+                    else ...[
+                      _controls(),
+                      const SizedBox(height: 20),
+                      _stage(),
+                    ],
+                  ],
                 ),
               ),
-              Toast(text: _c.toastText, visible: _c.toastOn),
-            ],
+            ),
           ),
         ),
-      ),
+        Toast(text: _c.toastText, visible: _c.toastOn),
+      ],
     );
   }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: context.pal.page,
+        body: SafeArea(
+          child: ListenableBuilder(
+            listenable: _c,
+            builder: (context, _) {
+              if (_c.loading) return const LoadingPanel();
+              if (_c.loadError != null) {
+                return Center(child: ErrorPanel(message: _c.loadError!, onRetry: _c.load));
+              }
+              return _content(context);
+            },
+          ),
+        ),
+      );
 }

@@ -4,7 +4,7 @@ import '../controllers/invoice_controller.dart';
 import '../core/core.dart';
 import '../widgets/app_button.dart';
 
-/// The title and the four main buttons across the top.
+/// The title and the main buttons across the top.
 class InvoiceHeader extends StatelessWidget {
   final InvoiceController c;
   const InvoiceHeader({super.key, required this.c});
@@ -24,10 +24,14 @@ class InvoiceHeader extends StatelessWidget {
               runSpacing: 8,
               children: [
                 AppButton('New invoice', style: AppButtonStyle.ghost, onPressed: c.newInvoice),
-                AppButton('Save invoice', onPressed: c.saveInvoice),
+                AppButton(
+                  c.saving ? 'Saving…' : 'Save invoice',
+                  onPressed: c.saving ? () {} : c.saveInvoice,
+                ),
                 AppButton('Copy as text', onPressed: c.copyText),
                 AppButton('Print / Save as PDF',
                     style: AppButtonStyle.primary, onPressed: c.printInvoice),
+                AppButton('Sign out', style: AppButtonStyle.ghost, onPressed: c.signOut),
               ],
             ),
           ],

@@ -14,4 +14,6 @@ class StorageService {
 
   int? getInt(String key) => _p.getInt(key);
   Future<void> setInt(String key, int value) => _p.setInt(key, value);
+
+  Future<void> remove(String key) => _p.remove(key);
 }
